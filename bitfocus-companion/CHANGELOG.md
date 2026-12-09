@@ -1,3 +1,8 @@
+## 5.1.4
+
+- Updated to the official Companion stable image.
+- [Upstream changes](https://github.com/bitfocus/companion/releases/tag/v5.1.4)
+
 ## 0.3.0
 - Updated Companion docker image to v4.2.5
 - Added custom UDP and TCP listeners:
