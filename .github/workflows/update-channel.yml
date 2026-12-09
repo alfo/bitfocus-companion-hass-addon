@@ -1,0 +1,132 @@
+name: Update one Companion channel
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      update: ${{ steps.release.outputs.update }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      aarch64: ${{ steps.release.outputs.aarch64 }}
+      amd64: ${{ steps.release.outputs.amd64 }}
+      base: ${{ steps.base.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - id: base
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check published upstream images
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ inputs.channel }}
+        run: python3 .github/scripts/update_companion.py check "$CHANNEL"
+
+  build:
+    needs: check
+    if: needs.check.outputs.update == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          persist-credentials: false
+      - name: Prepare candidate
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+          AARCH64: ${{ needs.check.outputs.aarch64 }}
+          AMD64: ${{ needs.check.outputs.amd64 }}
+        run: |
+          python3 .github/scripts/update_companion.py apply "$CHANNEL" \
+            --version "$VERSION" --tag "$TAG" --aarch64 "$AARCH64" --amd64 "$AMD64"
+      - name: Build and smoke-test the add-on
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          folder=bitfocus-companion
+          if [[ "$CHANNEL" == beta ]]; then folder=bitfocus-companion-beta; fi
+          docker build --build-arg "BUILD_ARCH=$ARCH" -t companion-addon-test "$folder"
+          trap 'docker logs companion-addon-test || true; docker rm -f companion-addon-test || true' EXIT
+          docker run -d --name companion-addon-test -p 127.0.0.1::8000 companion-addon-test
+          address="$(docker port companion-addon-test 8000/tcp | head -n1)"
+          for attempt in {1..60}; do
+            if curl -fsS --max-time 3 "http://$address/" >/dev/null 2>&1; then
+              echo "Companion web interface responded on $ARCH"
+              exit 0
+            fi
+            if [[ "$(docker inspect -f '{{.State.Running}}' companion-addon-test)" != true ]]; then
+              echo "Companion exited before becoming ready"
+              exit 1
+            fi
+            sleep 3
+          done
+          echo "Companion did not become ready"
+          exit 1
+
+  publish:
+    needs: [check, build]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.check.outputs.base }}
+      - name: Publish verified update
+        if: needs.build.result == 'success'
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ needs.check.outputs.version }}
+          TAG: ${{ needs.check.outputs.tag }}
+          AARCH64: ${{ needs.check.outputs.aarch64 }}
+          AMD64: ${{ needs.check.outputs.amd64 }}
+        run: |
+          python3 .github/scripts/update_companion.py apply "$CHANNEL" \
+            --version "$VERSION" --tag "$TAG" --aarch64 "$AARCH64" --amd64 "$AMD64"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if [[ "$CHANNEL" == beta ]]; then
+            git add bitfocus-companion-beta
+          else
+            git add bitfocus-companion
+          fi
+          git commit -m "Update Companion $CHANNEL to $VERSION"
+          git push origin HEAD:main
+      - name: Keep scheduled updates active during quiet periods
+        if: inputs.channel == 'stable' && needs.check.outputs.update == 'false'
+        run: |
+          # Public repositories' scheduled workflows are disabled after 60 days
+          # of inactivity. One empty commit after 30 quiet days keeps ours active.
+          if (( $(date +%s) - $(git log -1 --format=%ct) >= 30 * 86400 )); then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit --allow-empty -m 'chore: keep Companion update schedule active'
+            git push origin HEAD:main
+          fi

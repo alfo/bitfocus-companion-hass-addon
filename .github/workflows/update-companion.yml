@@ -1,0 +1,32 @@
+name: Update Companion add-ons
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/update-companion.yml'
+      - '.github/workflows/update-channel.yml'
+      - '.github/scripts/update_companion.py'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: companion-auto-update
+  cancel-in-progress: false
+
+jobs:
+  stable:
+    uses: ./.github/workflows/update-channel.yml
+    with:
+      channel: stable
+
+  beta:
+    needs: stable
+    if: ${{ always() && !cancelled() }}
+    uses: ./.github/workflows/update-channel.yml
+    with:
+      channel: beta
