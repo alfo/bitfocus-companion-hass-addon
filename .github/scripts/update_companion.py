@@ -49,19 +49,45 @@ def stable_key(version):
     return parts + (0,) * (4 - len(parts))
 
 
+LEGACY_BETA = re.compile(rf"({VERSION})-beta\.([0-9]+)")
+BETA_BUILD = re.compile(rf"({VERSION})[+-]([0-9]+)-(?:main|beta)-[0-9a-f]+")
+
+
 def beta_key(version):
-    match = re.fullmatch(rf"({VERSION})-beta\.([0-9]+)", version)
+    # Compare numerically by release and build count, not by Docker tag text.
+    match = BETA_BUILD.fullmatch(version) or LEGACY_BETA.fullmatch(version)
     if not match:
         raise ValueError(f"Unexpected beta version: {version}")
     return tuple(map(int, match.group(1).split("."))) + (int(match.group(2)),)
 
 
 def beta_version(build):
-    # BUILD contains e.g. 5.2.0+10123-main-0123456789.
-    match = re.fullmatch(rf"({VERSION})[+-]([0-9]+)-(?:main|beta)-[0-9a-f]+", build)
-    if not match:
+    # Preserve the entire upstream BUILD identifier. Home Assistant uses
+    # the add-on version as a Docker tag, whose syntax excludes '+'.
+    if not BETA_BUILD.fullmatch(build):
         raise ValueError(f"Unexpected Companion main build: {build!r}")
-    return f"{match.group(1)}-beta.{int(match.group(2))}"
+    return build.replace("+", "-", 1)
+
+
+def same_beta_images(digests):
+    dockerfile = read(BETA / "Dockerfile")
+    return all(
+        f"@{digest} AS {arch}_image" in dockerfile
+        for arch, digest in digests.items()
+    )
+
+
+def beta_update_allowed(version, digests):
+    if not BETA.exists():
+        return True
+    current = config_version(BETA)
+    key, current_key = beta_key(version), beta_key(current)
+    # Allow a one-time naming migration of exactly the same pinned build.
+    return key > current_key or (
+        key == current_key
+        and LEGACY_BETA.fullmatch(current) is not None
+        and same_beta_images(digests)
+    )
 
 
 def platform_digests(index):
@@ -112,9 +138,8 @@ def discover(channel):
         return None
 
     if channel == "beta":
-        if BETA.exists():
-            dockerfile = read(BETA / "Dockerfile")
-            if all(f"@{digest} AS {arch}_image" in dockerfile for arch, digest in digests.items()):
+        if BETA.exists() and same_beta_images(digests):
+            if not LEGACY_BETA.fullmatch(config_version(BETA)):
                 return None
         # Read the actual build version from the published amd64 image, not
         # the source branch (its latest commit may not have built yet).
@@ -123,7 +148,7 @@ def discover(channel):
             f"{ref}@{digests['amd64']}", "/app/BUILD",
         )
         version = beta_version(build)
-        if BETA.exists() and beta_key(version) <= beta_key(config_version(BETA)):
+        if not beta_update_allowed(version, digests):
             print("Ignoring an older or already installed beta build")
             return None
 
@@ -138,16 +163,15 @@ def apply(channel, version, tag, aarch64, amd64):
             raise ValueError("Refusing to downgrade or reinstall stable")
         folder = STABLE
     else:
-        beta_key(version)
-        if tag != "main":
-            raise ValueError("Invalid beta tag")
-        if BETA.exists() and beta_key(version) <= beta_key(config_version(BETA)):
-            raise ValueError("Refusing to downgrade or reinstall beta")
+        if tag != "main" or not BETA_BUILD.fullmatch(version) or "+" in version:
+            raise ValueError("Invalid beta build or tag")
         folder = BETA
 
     digests = {"aarch64": aarch64, "amd64": amd64}
     if not all(re.fullmatch(DIGEST, d) for d in digests.values()):
         raise ValueError("Invalid image digest")
+    if channel == "beta" and not beta_update_allowed(version, digests):
+        raise ValueError("Refusing to downgrade or reinstall beta")
 
     new_beta = channel == "beta" and not folder.exists()
     source = STABLE if new_beta else folder
