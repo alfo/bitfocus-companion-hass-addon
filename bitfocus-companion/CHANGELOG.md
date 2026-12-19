@@ -1,3 +1,8 @@
+## 5.1.5
+
+- Updated to the official Companion stable image.
+- [Upstream changes](https://github.com/bitfocus/companion/releases/tag/v5.1.5)
+
 ## 5.1.4
 
 - Updated to the official Companion stable image.
