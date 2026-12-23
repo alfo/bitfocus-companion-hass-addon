@@ -1,6 +1,6 @@
 name: "Bitfocus Companion (Beta)"
 description: "Bitfocus Companion beta builds for Home Assistant (experimental)"
-version: "5.2.0-10399-main-b884d2cd00"
+version: "5.2.0-10407-main-9bac3a34fa"
 slug: "bitfocus_companion_beta"
 init: false
 arch:
