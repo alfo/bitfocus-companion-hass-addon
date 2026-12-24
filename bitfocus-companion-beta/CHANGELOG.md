@@ -1,3 +1,8 @@
+## 5.2.0-10431-main-37a4adc96a
+
+- Updated to the official Companion beta image.
+- [Upstream changes](https://github.com/bitfocus/companion/commits/main/)
+
 ## 5.2.0-10429-main-e033281efd
 
 - Updated to the official Companion beta image.
