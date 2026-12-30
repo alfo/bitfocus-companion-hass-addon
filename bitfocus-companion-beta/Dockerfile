@@ -2,8 +2,8 @@ ARG BUILD_ARCH=aarch64
 
 # Selecteer de juiste image op basis van de architectuur linux/arm64=aarch64_image linux/amd64=amd64_image
 
-FROM ghcr.io/bitfocus/companion/companion:main@sha256:976b6c32a2632d1048a2b411cb2fc0cfd6fdf9cfed03c0eccf5159c780ebb792 AS aarch64_image
-FROM ghcr.io/bitfocus/companion/companion:main@sha256:380113f3ed8e2473d62c46bfaeeeb6cadee307d39980a02ebb03f5ebb6df0e5c AS amd64_image
+FROM ghcr.io/bitfocus/companion/companion:main@sha256:16145a5965465a2fae048c0d24edc4472a441617063672fdd918bea26a68bce8 AS aarch64_image
+FROM ghcr.io/bitfocus/companion/companion:main@sha256:427c4b57c577b27aec3be37020f7de62b308e5e1e7212c213017bf21942144bb AS amd64_image
 
 # De eigenlijke image die wordt gebruikt
 FROM ${BUILD_ARCH}_image
